@@ -7,10 +7,11 @@
   const SCENE_FIELDS = ['ID', 'Date', 'Caller', 'SVS', 'CalledAt', 'Request', 'Atoll', 'Island', 'Address',
     'Offence', 'AttendedAt', 'PersonsMet', 'EndAt', 'Folder', 'CaseStatus', 'SCN', 'CaseID',
     'ReportStatus', 'ReportRequestedAt', 'ReportIssuedAt', 'BIO', 'FP', 'CH', 'PHY', 'DG',
-    'Deleted', 'CreatedAt', 'UpdatedAt'];
+    'Deleted', 'CreatedAt', 'UpdatedAt', 'ReportNo', 'ReceivedBy'];
   const FORM_FIELDS = ['Date', 'Caller', 'SVS', 'CalledAt', 'Request', 'Atoll', 'Island', 'Address', 'Offence',
     'AttendedAt', 'PersonsMet', 'EndAt', 'Folder', 'CaseStatus', 'SCN', 'CaseID',
-    'ReportStatus', 'ReportRequestedAt', 'ReportIssuedAt'];
+    'ReportStatus', 'ReportNo', 'ReportIssuedAt', 'ReceivedBy'];
+  const DATE_FOLLOWERS = ['f_CalledAt', 'f_AttendedAt', 'f_EndAt'];   // start from the call date & time
 
   /* ---------------- small helpers ---------------- */
   const ls = {
@@ -213,14 +214,14 @@
   applyTheme(ls.get('csl_theme') || 'dark');
 
   /* ---------------- navigation ---------------- */
-  const TITLES = { signin: 'CSI Scene Log', noaccess: 'CSI Scene Log', stats: 'Statistics', scenes: 'Scenes', scene: 'Scene', lists: 'Lists', report: 'Period report' };
+  const TITLES = { signin: 'CSI Scene Log', noaccess: 'CSI Scene Log', stats: 'Statistics', scenes: 'Scenes', scene: 'Scene', detail: 'Scene', lists: 'Lists', report: 'Period report' };
   function show(view, title) {
     document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-' + view; });
     S.view = view;
     $('title').textContent = title || TITLES[view];
     const app = view !== 'signin' && view !== 'noaccess';
     $('tabs').hidden = !app; $('menuBtn').hidden = !app;
-    $('backBtn').hidden = !(view === 'scene' || view === 'report');
+    $('backBtn').hidden = !(view === 'scene' || view === 'detail' || view === 'report');
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
     $('menu').hidden = true;
     window.scrollTo(0, 0);
@@ -232,6 +233,7 @@
   function go(view) {
     if (!leaveEditor()) return;
     if (view === 'new') return openScene(null);
+    if (view === 'detail') return openDetail(S.detailId, S.detailFrom);
     show(view);
     refreshView();
   }
@@ -241,10 +243,15 @@
     if (S.view === 'scenes') renderScenes();
     if (S.view === 'lists') renderLists();
     if (S.view === 'scene' && S.editing && !S.dirty) renderLog();
+    if (S.view === 'detail' && S.detailId) renderDetail(S.detailId);
   }
   S.refreshView = refreshView;
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => go(b.dataset.v)));
-  $('backBtn').addEventListener('click', () => go(S.view === 'report' ? 'stats' : (S.backTo || 'scenes')));
+  $('backBtn').addEventListener('click', () => {
+    if (S.view === 'report') return go('stats');
+    if (S.view === 'detail') return go(S.detailFrom || 'scenes');
+    go(S.backTo || 'scenes');
+  });
   $('menuBtn').addEventListener('click', (e) => { e.stopPropagation(); $('menu').hidden = !$('menu').hidden; $('menuUser').textContent = S.email; });
   document.addEventListener('click', (e) => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
   $('reportBtn').addEventListener('click', () => { if (!leaveEditor()) return; show('report'); refreshView(); });
@@ -341,7 +348,11 @@
       if (s.ReportStatus) top.appendChild(el('span', 'badge ' + s.ReportStatus.replace(/\s/g, ''), s.ReportStatus));
       li.appendChild(top);
       li.appendChild(el('div', 't2', fmtDT(s.Date) + (s.Caller ? ' · ' + s.Caller : '') + (s.Folder ? ' · Folder ' + s.Folder : '') + (s.CaseID ? ' · ' + s.CaseID : '')));
-      li.addEventListener('click', () => { S.backTo = 'scenes'; openScene(s.ID); });
+      const info = el('div'); while (li.firstChild) info.appendChild(li.firstChild); li.appendChild(info);
+      const ed = el('button', 'edit-ic', '✎'); ed.title = 'Edit scene'; ed.setAttribute('aria-label', 'Edit scene');
+      ed.addEventListener('click', (e) => { e.stopPropagation(); S.backTo = 'scenes'; openScene(s.ID); });
+      li.appendChild(ed);
+      li.addEventListener('click', () => openDetail(s.ID, 'scenes'));
       ul.appendChild(li);
     });
   }
@@ -352,7 +363,8 @@
   /* ---------------- scene editor ---------------- */
   function atolls() { return Array.from(new Set(S.lists.islands.map(i => i.atoll).filter(Boolean))).sort(); }
   function fillFormLists() {
-    fillSelect($('f_Request'), S.lists.requests, 'Select request…', true);
+    const dl = $('requestList'); dl.textContent = '';
+    S.lists.requests.forEach(r => dl.appendChild(new Option(r)));
     fillSelect($('f_Offence'), S.lists.offences.slice().sort(), 'Select offence…', true);
     fillSelect($('f_Atoll'), atolls(), 'Select atoll…', false);
     fillIslandSelect();
@@ -382,6 +394,8 @@
       $('f_Date').value = localStamp();
       const ats = atolls(); if (ats.length === 1) { $('f_Atoll').value = ats[0]; fillIslandSelect(); }
     }
+    DATE_FOLLOWERS.forEach(id => { $(id).dataset.auto = $(id).value ? '' : '1'; });
+    followDate();
     const deleted = sc && (sc.Deleted === 'true' || sc.Deleted === true);
     $('deleteBtn').hidden = !sc || deleted; $('restoreBtn').hidden = !deleted;
     $('saveBtn').textContent = sc ? 'Save changes' : 'Save scene';
@@ -389,19 +403,30 @@
     document.querySelectorAll('#evTypes button').forEach(b => { b.classList.remove('on'); b.style.background = ''; b.style.borderColor = ''; });
     renderLog();
   }
-  S.openScene = (id) => { if (!leaveEditor()) return; S.backTo = 'stats'; openScene(id); };
+  S.openScene = (id) => { if (!leaveEditor()) return; openDetail(id, S.view === 'stats' ? 'stats' : 'scenes'); };
+
+  // Called / attended / end times follow the call date & time until you change them yourself
+  function followDate() {
+    const d = $('f_Date').value; if (!d) return;
+    DATE_FOLLOWERS.forEach(id => { if ($(id).dataset.auto === '1') $(id).value = d; });
+  }
+  $('f_Date').addEventListener('input', followDate);
+  $('f_Date').addEventListener('change', followDate);
+  DATE_FOLLOWERS.forEach(id => {
+    $(id).addEventListener('input', () => { $(id).dataset.auto = ''; });
+    $(id).addEventListener('change', () => { $(id).dataset.auto = ''; });
+  });
 
   $('sceneForm').addEventListener('input', (e) => { if (e.target.id.indexOf('f_') === 0) S.dirty = true; });
   $('sceneForm').addEventListener('change', (e) => { if (e.target.id.indexOf('f_') === 0) S.dirty = true; });
-  document.querySelectorAll('.now').forEach(b => b.addEventListener('click', () => { $(b.dataset.now).value = localStamp(); S.dirty = true; }));
+  document.querySelectorAll('.now').forEach(b => b.addEventListener('click', () => { $(b.dataset.now).value = localStamp(); $(b.dataset.now).dataset.auto = ''; S.dirty = true; }));
   $('f_ReportStatus').addEventListener('change', () => {
     const v = $('f_ReportStatus').value;
-    if ((v === 'Requested' || v === 'Finished' || v === 'Issued') && !$('f_ReportRequestedAt').value) $('f_ReportRequestedAt').value = localStamp();
     if (v === 'Issued' && !$('f_ReportIssuedAt').value) $('f_ReportIssuedAt').value = localStamp();
   });
 
   // "＋ Add new…" in Request / Offence / Island
-  ['f_Request', 'f_Offence', 'f_Island'].forEach(id => $(id).addEventListener('change', () => {
+  ['f_Offence', 'f_Island'].forEach(id => $(id).addEventListener('change', () => {
     const sel = $(id);
     if (sel.value !== '__new__') return;
     sel.value = '';
@@ -453,6 +478,7 @@
     const err = validate(v);
     if (err) { $('formMsg').textContent = err; return null; }
     const now = Date.now();
+    if (v.Request && !S.lists.requests.some(r => r.toLowerCase() === v.Request.toLowerCase())) addListItem('requests', v.Request);
     const sc = S.editing ? Object.assign({}, S.scenes[S.editing]) : { ID: uid('sc'), CreatedAt: now, Deleted: '' };
     Object.assign(sc, v, evCounts(sc.ID));
     putScene(sc);
@@ -467,7 +493,10 @@
   $('sceneForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = await saveScene();
-    if (id) toast(navigator.onLine ? 'Saved' : 'Saved on this phone — will sync when online');
+    if (!id) return;
+    const warn = $('formMsg').textContent;
+    toast(warn ? 'Saved. ' + warn : navigator.onLine ? 'Saved' : 'Saved on this phone — will sync when online', warn ? 5000 : 2600);
+    go('scenes');
   });
   $('deleteBtn').addEventListener('click', async () => {
     if (!S.editing || !confirm('Delete this scene? You can restore it from Scenes → Deleted scenes.')) return;
@@ -478,6 +507,52 @@
     const sc = Object.assign({}, S.scenes[S.editing], { Deleted: '' });
     putScene(sc); await commit(); toast('Restored'); openScene(sc.ID);
   });
+
+  /* ---------------- scene details (read-only, like a note) ---------------- */
+  function openDetail(id, from) {
+    if (!S.scenes[id]) return go('scenes');
+    S.detailId = id; S.detailFrom = from || 'scenes';
+    show('detail', S.scenes[id].Offence || 'Scene');
+    renderDetail(id);
+  }
+  function renderDetail(id) {
+    const s = S.scenes[id]; if (!s) return;
+    const box = $('detailBody'); box.textContent = '';
+    const head = el('div', 'note-card');
+    head.appendChild(el('h2', null, (s.Offence || 'Scene') + ' · ' + (s.Island || '')));
+    head.appendChild(el('p', 'sub', fmtDT(s.Date) + (s.ReportStatus ? ' · Report: ' + s.ReportStatus : '') +
+      ((s.Deleted === 'true' || s.Deleted === true) ? ' · DELETED' : '') + (S.outbox['s:' + id] ? ' · not synced yet' : '')));
+    box.appendChild(head);
+    const section = (title, rows) => {
+      rows = rows.filter(r => r[1]);
+      if (!rows.length) return;
+      const c = el('div', 'note-card'); c.appendChild(el('h3', null, title));
+      const dl = el('dl', 'kv');
+      rows.forEach(([k, v]) => { dl.appendChild(el('dt', null, k)); dl.appendChild(el('dd', null, v)); });
+      c.appendChild(dl); box.appendChild(c);
+    };
+    section('Call', [['Call date & time', fmtDT(s.Date)], ['Caller', s.Caller], ['SVS no', s.SVS], ['Called', fmtDT(s.CalledAt)], ['Request', s.Request]]);
+    section('Location', [['Atoll', s.Atoll], ['Island', s.Island], ['Address', s.Address]]);
+    section('Attendance', [['Offence', s.Offence], ['Attended', fmtDT(s.AttendedAt)], ['Persons met', s.PersonsMet], ['End', fmtDT(s.EndAt)]]);
+    const logs = S.logsFor(id);
+    const lc = el('div', 'note-card'); lc.appendChild(el('h3', null, 'Scene log'));
+    const c = evCounts(id), evLine = EV.filter(t => c[t]).map(t => t + ' ' + c[t]).join(' · ');
+    if (evLine) lc.appendChild(el('p', 'muted small', 'Evidence: ' + evLine));
+    const ul = el('ul', 'log');
+    if (!logs.length) ul.appendChild(el('li', 'empty-note', 'No notes.'));
+    logs.forEach(l => {
+      const li = el('li'); li.style.gridTemplateColumns = 'auto 1fr';
+      li.appendChild(el('span', 'tm', fmtTime(l.Time)));
+      const tx = el('span', 'tx'); tx.style.cursor = 'default';
+      if (l.Kind === 'evidence') { const tg = el('span', 'evtag', l.EvType); tg.style.background = 'var(--ev-' + l.EvType + ')'; tx.appendChild(tg); }
+      tx.appendChild(document.createTextNode(l.Text));
+      li.appendChild(tx); ul.appendChild(li);
+    });
+    lc.appendChild(ul); box.appendChild(lc);
+    section('Records', [['Folder no', s.Folder], ['Status', s.CaseStatus], ['SCN ID', s.SCN], ['Case ID', s.CaseID]]);
+    section('Report', [['Status', s.ReportStatus], ['Report no', s.ReportNo], ['Issued', fmtDT(s.ReportIssuedAt)], ['Received by', s.ReceivedBy]]);
+  }
+  $('detailEditBtn').addEventListener('click', () => { S.backTo = 'detail'; openScene(S.detailId); });
 
   /* ---------------- scene log & evidence ---------------- */
   function renderLog() {

@@ -89,13 +89,15 @@
   <section class="view" id="v-scene" hidden>
     <form id="sceneForm" novalidate autocomplete="off">
       <fieldset><legend>Call</legend>
-        <label>Date &amp; time *<input type="datetime-local" id="f_Date"></label>
+        <label>Call date &amp; time *<input type="datetime-local" id="f_Date"></label>
+        <p class="muted small hint">Called, attended and end times start from this — change them as needed.</p>
         <div class="two">
           <label>Caller name<input id="f_Caller" maxlength="200"></label>
           <label>SVS no<input id="f_SVS" maxlength="50" inputmode="numeric"></label>
         </div>
         <label>Called time<span class="with-now"><input type="datetime-local" id="f_CalledAt"><button type="button" class="now" data-now="f_CalledAt">Now</button></span></label>
-        <label>Request *<select id="f_Request" data-list="requests"></select></label>
+        <label>Request *<input id="f_Request" maxlength="200" list="requestList" placeholder="What were you asked to do?"></label>
+        <datalist id="requestList"></datalist>
       </fieldset>
 
       <fieldset><legend>Location</legend>
@@ -113,12 +115,12 @@
       </fieldset>
 
       <fieldset><legend>Scene log</legend>
-        <ul class="log" id="logList"></ul>
         <div class="add-note">
           <input type="datetime-local" id="noteTime" aria-label="Note time">
           <textarea id="noteText" rows="2" placeholder="What happened / what you did…"></textarea>
           <button type="button" class="btn" id="addNoteBtn">＋ Add note</button>
         </div>
+        <ul class="log" id="logList"></ul>
       </fieldset>
 
       <fieldset><legend>Evidence <span class="muted small" id="evCounts"></span></legend>
@@ -145,8 +147,9 @@
 
       <fieldset><legend>Report</legend>
         <label>Report status<select id="f_ReportStatus"><option value="">—</option><option>Not requested</option><option>Requested</option><option>Finished</option><option>Issued</option></select></label>
-        <label>Requested time<input type="datetime-local" id="f_ReportRequestedAt"></label>
-        <label>Issued time<input type="datetime-local" id="f_ReportIssuedAt"></label>
+        <label>Report number<input id="f_ReportNo" maxlength="100"></label>
+        <label>Issued time<span class="with-now"><input type="datetime-local" id="f_ReportIssuedAt"><button type="button" class="now" data-now="f_ReportIssuedAt">Now</button></span></label>
+        <label>Received by<input id="f_ReceivedBy" maxlength="200"></label>
       </fieldset>
 
       <p class="msg" id="formMsg"></p>
@@ -156,6 +159,12 @@
         <button type="button" class="btn" id="restoreBtn" hidden>Restore</button>
       </div>
     </form>
+  </section>
+
+  <!-- Scene details (read-only) -->
+  <section class="view" id="v-detail" hidden>
+    <div id="detailBody"></div>
+    <div class="form-actions"><button class="btn primary" id="detailEditBtn">✎ Edit scene</button></div>
   </section>
 
   <!-- Lists -->
@@ -186,6 +195,20 @@
 </nav>
 
 <div class="toast" id="toast" hidden></div>
+<div class="errbar" id="errbar" hidden></div>
+<script>
+  // Shows any script error on screen, so problems on the phone can be reported exactly.
+  window.addEventListener('error', function (e) {
+    var b = document.getElementById('errbar');
+    b.textContent = 'App error: ' + (e.message || 'unknown') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '') + ' — tap to hide';
+    b.hidden = false; b.onclick = function () { b.hidden = true; };
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var b = document.getElementById('errbar');
+    b.textContent = 'App error: ' + (e.reason && (e.reason.message || e.reason)) + ' — tap to hide';
+    b.hidden = false; b.onclick = function () { b.hidden = true; };
+  });
+</script>
 <script src="app.js"></script>
 <script src="stats.js"></script>
 </body>

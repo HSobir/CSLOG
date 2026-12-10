@@ -12,7 +12,7 @@
   /* ---------------- periods ---------------- */
   const pad = (n) => String(n).padStart(2, '0');
   const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  const parse = (s) => { const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+  const parse = (s) => { const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return new Date(+m[1], +m[2] - 1, +m[3]); const d = s ? new Date(s) : null; return d && !isNaN(d) ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : null; };
   const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
   const daysBetween = (a, b) => Math.round((b - a) / 864e5);
 
@@ -49,15 +49,20 @@
   function current() { const r = range(P.p, P.anchor); return { r, prev: prevRange(P.p, r), label: label(P.p, r) }; }
 
   /* ---------------- numbers ---------------- */
+  function dayKey(v) {
+    const s = String(v || '');
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const d = new Date(s); return isNaN(d) ? '' : iso(d);
+  }
   function inRange(r) {
     const a = iso(r[0]), b = iso(r[1]);
-    return S.liveScenes().filter(s => { const d = String(s.Date).slice(0, 10); return d >= a && d <= b; });
+    return S.liveScenes().filter(s => { const d = dayKey(s.Date); return d >= a && d <= b; });
   }
   function minutes(a, b) {
     if (!a || !b) return null;
     const x = new Date(a), y = new Date(b);
     const m = Math.round((y - x) / 60000);
-    return isFinite(m) && m >= 0 && m <= 7 * 24 * 60 ? m : null;
+    return isFinite(m) && m > 0 && m <= 7 * 24 * 60 ? m : null;   // 0 = not changed from the call time yet
   }
   function summary(list) {
     const v = list.filter(x => x != null).sort((a, b) => a - b);
@@ -79,10 +84,10 @@
     ev.forEach(l => { if (evByType[l.EvType] != null) { evByType[l.EvType]++; scenesWith[l.EvType].add(l.SceneID); } });
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const open = scenes.filter(s => s.ReportStatus === 'Requested' || s.ReportStatus === 'Finished')
-      .map(s => ({ s, age: daysBetween(parse(s.ReportRequestedAt || s.Date) || today, today) }))
+      .map(s => ({ s, age: daysBetween(parse(s.Date) || today, today) }))
       .sort((a, b) => b.age - a.age);
     const turn = scenes.filter(s => s.ReportStatus === 'Issued').map(s => {
-      const a = parse(s.ReportRequestedAt), b = parse(s.ReportIssuedAt);
+      const a = parse(s.Date), b = parse(s.ReportIssuedAt);
       return a && b && b >= a ? daysBetween(a, b) : null;
     });
     // trend: per day up to 62 days, else per month
@@ -91,13 +96,13 @@
     if (days <= 62) {
       for (let i = 0; i < days; i++) { const d = addDays(r[0], i); trend.push({ key: iso(d), label: String(d.getDate()), n: 0 }); }
       const idx = {}; trend.forEach((t, i) => { idx[t.key] = i; });
-      scenes.forEach(s => { const k = String(s.Date).slice(0, 10); if (idx[k] != null) trend[idx[k]].n++; });
+      scenes.forEach(s => { const k = dayKey(s.Date); if (idx[k] != null) trend[idx[k]].n++; });
     } else {
       for (let d = new Date(r[0].getFullYear(), r[0].getMonth(), 1); d <= r[1]; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
         trend.push({ key: d.getFullYear() + '-' + pad(d.getMonth() + 1), label: MON[d.getMonth()], n: 0 });
       }
       const idx = {}; trend.forEach((t, i) => { idx[t.key] = i; });
-      scenes.forEach(s => { const k = String(s.Date).slice(0, 7); if (idx[k] != null) trend[idx[k]].n++; });
+      scenes.forEach(s => { const k = dayKey(s.Date).slice(0, 7); if (idx[k] != null) trend[idx[k]].n++; });
     }
     return {
       total: scenes.length,
@@ -171,7 +176,7 @@
     const t = el('table', 'tbl');
     const head = el('tr'); ['', 'Average', 'Median', 'Min', 'Max', 'Scenes'].forEach(h => head.appendChild(el('th', null, h)));
     t.appendChild(head);
-    [['Response (called → attended)', st.response], ['At scene (attended → end)', st.onScene], ['Report turnaround (days)', st.turnaround, true]]
+    [['Response (called → attended)', st.response], ['At scene (attended → end)', st.onScene], ['Report: scene → issued (days)', st.turnaround, true]]
       .forEach(([name, s, isDays]) => {
         const tr = el('tr'); tr.appendChild(el('td', null, name));
         const f = (v) => v == null ? '—' : isDays ? (Math.round(v * 10) / 10) + ' d' : dur(v);
@@ -285,7 +290,7 @@
 
   /* ---------------- CSV ---------------- */
   const CSV_COLS = ['Date', 'Caller', 'SVS', 'CalledAt', 'Request', 'Atoll', 'Island', 'Address', 'Offence', 'AttendedAt',
-    'PersonsMet', 'EndAt', 'Folder', 'CaseStatus', 'SCN', 'CaseID', 'ReportStatus', 'ReportRequestedAt', 'ReportIssuedAt',
+    'PersonsMet', 'EndAt', 'Folder', 'CaseStatus', 'SCN', 'CaseID', 'ReportStatus', 'ReportNo', 'ReportIssuedAt', 'ReceivedBy',
     'BIO', 'FP', 'CH', 'PHY', 'DG'];
   function csvCell(v) {
     let s = String(v == null ? '' : v);
