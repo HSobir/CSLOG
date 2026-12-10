@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>CSI Scene Log</title>
+<meta name="theme-color" content="#151b23">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Scene Log">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<header class="bar">
+  <button class="icon" id="backBtn" hidden aria-label="Back">&#8592;</button>
+  <h1 id="title">CSI Scene Log</h1>
+  <button class="pill" id="syncPill" hidden title="Sync now"></button>
+  <button class="icon" id="themeBtn" aria-label="Theme">◐</button>
+  <button class="icon" id="menuBtn" hidden aria-label="Menu">⋮</button>
+  <div class="menu" id="menu" hidden>
+    <div class="menu-user" id="menuUser"></div>
+    <button id="syncBtn">Sync now</button>
+    <button id="reportBtn">Period report / export</button>
+    <button id="signOutBtn">Sign out</button>
+  </div>
+</header>
+<div class="banner" id="signinBanner" hidden>Signed out of sync — your entries are kept on this phone. <button id="bannerSignIn">Sign in</button></div>
+
+<main>
+  <!-- Sign in -->
+  <section class="view" id="v-signin">
+    <div class="center-card">
+      <img src="icon.svg" alt="" class="logo">
+      <h2>CSI Scene Log</h2>
+      <p class="muted">Sign in with your registered Google account.</p>
+      <div id="gsiBtn"></div>
+      <p class="msg" id="signinMsg"></p>
+    </div>
+  </section>
+
+  <section class="view" id="v-noaccess" hidden>
+    <div class="center-card">
+      <h2>No access</h2>
+      <p class="muted">This account isn't registered:</p>
+      <p class="strong" id="noaccessEmail"></p>
+      <button class="btn" id="otherAccountBtn">Use another account</button>
+    </div>
+  </section>
+
+  <!-- Statistics (home) -->
+  <section class="view" id="v-stats" hidden>
+    <div class="chips" id="periodChips">
+      <button data-p="day">Today</button><button data-p="week">Week</button>
+      <button data-p="month" class="on">Month</button><button data-p="year">Year</button>
+      <button data-p="custom">Custom</button>
+    </div>
+    <div class="custom-range" id="customRange" hidden>
+      <input type="date" id="fromDate" aria-label="From"><span>to</span><input type="date" id="toDate" aria-label="To">
+    </div>
+    <div class="period-nav">
+      <button class="icon" id="prevPeriod" aria-label="Previous period">‹</button>
+      <div id="periodLabel"></div>
+      <button class="icon" id="nextPeriod" aria-label="Next period">›</button>
+    </div>
+    <div id="statsBody"></div>
+  </section>
+
+  <!-- Scenes list -->
+  <section class="view" id="v-scenes" hidden>
+    <input id="q" type="search" placeholder="Search caller, ID, folder, address, notes…" autocomplete="off">
+    <div class="filters">
+      <select id="fOffence"><option value="">All offences</option></select>
+      <select id="fReport">
+        <option value="">All reports</option><option>Not requested</option><option>Requested</option>
+        <option>Finished</option><option>Issued</option><option value="__open">Open (not issued)</option>
+        <option value="__deleted">Deleted scenes</option>
+      </select>
+    </div>
+    <p class="muted small" id="sceneCount"></p>
+    <ul class="list" id="sceneList"></ul>
+  </section>
+
+  <!-- Scene editor -->
+  <section class="view" id="v-scene" hidden>
+    <form id="sceneForm" novalidate autocomplete="off">
+      <fieldset><legend>Call</legend>
+        <label>Date &amp; time *<input type="datetime-local" id="f_Date"></label>
+        <div class="two">
+          <label>Caller name<input id="f_Caller" maxlength="200"></label>
+          <label>SVS no<input id="f_SVS" maxlength="50" inputmode="numeric"></label>
+        </div>
+        <label>Called time<span class="with-now"><input type="datetime-local" id="f_CalledAt"><button type="button" class="now" data-now="f_CalledAt">Now</button></span></label>
+        <label>Request *<select id="f_Request" data-list="requests"></select></label>
+      </fieldset>
+
+      <fieldset><legend>Location</legend>
+        <div class="two">
+          <label>Atoll *<select id="f_Atoll"></select></label>
+          <label>Island *<select id="f_Island" data-list="islands"></select></label>
+        </div>
+        <label>Address<input id="f_Address" maxlength="300"></label>
+      </fieldset>
+
+      <fieldset><legend>Attendance</legend>
+        <label>Offence type *<select id="f_Offence" data-list="offences"></select></label>
+        <label>Attended time<span class="with-now"><input type="datetime-local" id="f_AttendedAt"><button type="button" class="now" data-now="f_AttendedAt">Now</button></span></label>
+        <label>Persons met<textarea id="f_PersonsMet" rows="2" maxlength="2000"></textarea></label>
+      </fieldset>
+
+      <fieldset><legend>Scene log</legend>
+        <ul class="log" id="logList"></ul>
+        <div class="add-note">
+          <input type="datetime-local" id="noteTime" aria-label="Note time">
+          <textarea id="noteText" rows="2" placeholder="What happened / what you did…"></textarea>
+          <button type="button" class="btn" id="addNoteBtn">＋ Add note</button>
+        </div>
+      </fieldset>
+
+      <fieldset><legend>Evidence <span class="muted small" id="evCounts"></span></legend>
+        <div class="ev-types" id="evTypes">
+          <button type="button" data-t="BIO">BIO</button><button type="button" data-t="FP">FP</button>
+          <button type="button" data-t="CH">CH</button><button type="button" data-t="PHY">PHY</button>
+          <button type="button" data-t="DG">DG</button>
+        </div>
+        <input id="evText" maxlength="500" placeholder="Short detail, e.g. blood swab from door handle">
+        <button type="button" class="btn" id="addEvBtn">＋ Add evidence to log</button>
+      </fieldset>
+
+      <fieldset><legend>Finish &amp; records</legend>
+        <label>End time<span class="with-now"><input type="datetime-local" id="f_EndAt"><button type="button" class="now" data-now="f_EndAt">Now</button></span></label>
+        <div class="two">
+          <label>Folder number<input id="f_Folder" maxlength="100"></label>
+          <label>Status<select id="f_CaseStatus"><option value="">—</option><option>Registered</option><option>Unregistered</option></select></label>
+        </div>
+        <div class="two">
+          <label>SCN ID<input id="f_SCN" maxlength="100"></label>
+          <label>Case ID<input id="f_CaseID" maxlength="100"></label>
+        </div>
+      </fieldset>
+
+      <fieldset><legend>Report</legend>
+        <label>Report status<select id="f_ReportStatus"><option value="">—</option><option>Not requested</option><option>Requested</option><option>Finished</option><option>Issued</option></select></label>
+        <label>Requested time<input type="datetime-local" id="f_ReportRequestedAt"></label>
+        <label>Issued time<input type="datetime-local" id="f_ReportIssuedAt"></label>
+      </fieldset>
+
+      <p class="msg" id="formMsg"></p>
+      <div class="form-actions">
+        <button type="submit" class="btn primary" id="saveBtn">Save scene</button>
+        <button type="button" class="btn danger" id="deleteBtn" hidden>Delete</button>
+        <button type="button" class="btn" id="restoreBtn" hidden>Restore</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Lists -->
+  <section class="view" id="v-lists" hidden>
+    <div class="list-block"><h3>Offence types</h3><ul class="chiplist" id="lsOffences"></ul>
+      <div class="row"><input id="newOffence" placeholder="New offence type"><button class="btn" data-add="offences">Add</button></div></div>
+    <div class="list-block"><h3>Requests</h3><ul class="chiplist" id="lsRequests"></ul>
+      <div class="row"><input id="newRequest" placeholder="New request type"><button class="btn" data-add="requests">Add</button></div></div>
+    <div class="list-block"><h3>Islands</h3><div id="lsIslands"></div>
+      <div class="row"><input id="newAtoll" placeholder="Atoll (e.g. Haa Alif)"><input id="newIsland" placeholder="Island"><button class="btn" data-add="islands">Add</button></div></div>
+  </section>
+
+  <!-- Report -->
+  <section class="view" id="v-report" hidden>
+    <div class="report-tools no-print">
+      <p class="muted small">Uses the period selected on the Statistics screen.</p>
+      <div class="row"><button class="btn primary" id="printBtn">Print / Save as PDF</button><button class="btn" id="csvBtn">Export CSV</button></div>
+    </div>
+    <div id="reportBody"></div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs" hidden>
+  <button data-v="stats" class="on"><span>▦</span>Stats</button>
+  <button data-v="scenes"><span>☰</span>Scenes</button>
+  <button data-v="new" class="new"><span>＋</span>New</button>
+  <button data-v="lists"><span>≡</span>Lists</button>
+</nav>
+
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+<script src="stats.js"></script>
+</body>
+</html>
