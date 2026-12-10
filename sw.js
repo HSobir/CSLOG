@@ -1,6 +1,6 @@
 /* CSI Scene Log — keeps the app's own files on the phone so it opens with no signal.
    Never caches scene data or anything from Google. Bump VERSION after changing app files. */
-const VERSION = 'csl-v5';   // change to csl-v2, csl-v3… each time you upload new app files
+const VERSION = 'csl-v6';   // change to csl-v2, csl-v3… each time you upload new app files
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'stats.js', 'config.js', 'manifest.json',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
