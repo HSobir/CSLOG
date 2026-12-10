@@ -360,7 +360,6 @@
     }
     container.appendChild(trendCard(st, pst.total));
     container.appendChild(hbars(card(topTitle(st.byOffence, st.total, 'scenes', 'Offence types'), 'By offence type'), st.byOffence, st.total, { hi: 0 }));
-    container.appendChild(hbars(card(topTitle(st.byRequest, st.total, 'requests', 'Requests'), 'By request'), st.byRequest, st.total, { hi: 0 }));
     container.appendChild(hbars(card(topTitle(st.byIsland, st.total, 'scenes', 'Islands'), 'By island'), st.byIsland, st.total, { hi: 0 }));
     if (st.byAtoll.length > 1) container.appendChild(hbars(card(topTitle(st.byAtoll, st.total, 'scenes', 'Atolls'), 'By atoll'), st.byAtoll, st.total, { hi: 0 }));
 
@@ -381,7 +380,6 @@
     container.appendChild(stack(cc, CASE_ORDER.map(([k2, col]) => [k2, caseCounts[k2] || 0, col]), st.total));
 
     container.appendChild(timesCard(st));
-    container.appendChild(callersCard(st));
     return { cur, scenes, st };
   }
 
