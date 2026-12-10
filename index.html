@@ -114,23 +114,19 @@
         <label>Persons met<textarea id="f_PersonsMet" rows="2" maxlength="2000"></textarea></label>
       </fieldset>
 
-      <fieldset><legend>Scene log</legend>
+      <fieldset><legend>Scene log <span class="muted small" id="evCounts"></span></legend>
         <div class="add-note">
           <input type="datetime-local" id="noteTime" aria-label="Note time">
-          <textarea id="noteText" rows="2" placeholder="What happened / what you did…"></textarea>
+          <textarea id="noteText" rows="2" placeholder="What happened, what you did, or what you collected…"></textarea>
+          <div class="ev-label muted small" id="evHint">Is it evidence? Tick its type (optional)</div>
+          <div class="ev-types" id="evTypes" role="group" aria-labelledby="evHint">
+            <button type="button" data-t="BIO" aria-pressed="false">BIO</button><button type="button" data-t="FP" aria-pressed="false">FP</button>
+            <button type="button" data-t="CH" aria-pressed="false">CH</button><button type="button" data-t="PHY" aria-pressed="false">PHY</button>
+            <button type="button" data-t="DG" aria-pressed="false">DG</button>
+          </div>
           <button type="button" class="btn" id="addNoteBtn">＋ Add note</button>
         </div>
         <ul class="log" id="logList"></ul>
-      </fieldset>
-
-      <fieldset><legend>Evidence <span class="muted small" id="evCounts"></span></legend>
-        <div class="ev-types" id="evTypes">
-          <button type="button" data-t="BIO">BIO</button><button type="button" data-t="FP">FP</button>
-          <button type="button" data-t="CH">CH</button><button type="button" data-t="PHY">PHY</button>
-          <button type="button" data-t="DG">DG</button>
-        </div>
-        <input id="evText" maxlength="500" placeholder="Short detail, e.g. blood swab from door handle">
-        <button type="button" class="btn" id="addEvBtn">＋ Add evidence to log</button>
       </fieldset>
 
       <fieldset><legend>Finish &amp; records</legend>
