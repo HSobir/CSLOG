@@ -123,9 +123,15 @@
   class ApiError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
   async function post(payload) {
     const fd = new FormData(); fd.append('payload', JSON.stringify(payload));
-    let data;
-    try { data = await (await fetch(CFG.API_URL, { method: 'POST', body: fd })).json(); }
-    catch (e) { throw new ApiError('network', 'Could not reach the server.'); }
+    let res, text, data;
+    try { res = await fetch(CFG.API_URL, { method: 'POST', body: fd }); }
+    catch (e) { throw new ApiError('network', navigator.onLine ? 'Could not reach the server (check API_URL in config.js).' : 'No connection.'); }
+    try { text = await res.text(); data = JSON.parse(text); }
+    catch (e) {
+      // The server answered, but not with app data: show what it said, so the cause is visible
+      const said = String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+      throw new ApiError('network', 'Server replied with an error (HTTP ' + res.status + '): ' + (said || 'empty reply') + '.');
+    }
     if (!data.ok) throw new ApiError(data.error, data.message || data.error);
     return data;
   }
