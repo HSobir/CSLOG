@@ -405,8 +405,7 @@
     const deleted = sc && (sc.Deleted === 'true' || sc.Deleted === true);
     $('deleteBtn').hidden = !sc || deleted; $('restoreBtn').hidden = !deleted;
     $('saveBtn').textContent = sc ? 'Save changes' : 'Save scene';
-    $('noteTime').value = localStamp(); $('noteText').value = ''; $('evText').value = '';
-    document.querySelectorAll('#evTypes button').forEach(b => { b.classList.remove('on'); b.style.background = ''; b.style.borderColor = ''; });
+    $('noteTime').value = localStamp(); $('noteText').value = ''; setEvType('');
     renderLog();
   }
   S.openScene = (id) => { if (!leaveEditor()) return; openDetail(id, S.view === 'stats' ? 'stats' : 'scenes'); };
@@ -603,30 +602,28 @@
     if (!id) toast('Fill in the required fields (*) first.');
     return id;
   }
-  $('addNoteBtn').addEventListener('click', async () => {
-    const text = $('noteText').value.trim();
-    if (!text) { $('noteText').focus(); return; }
-    const sid = await ensureSaved(); if (!sid) return;
-    putLog({ ID: uid('lg'), SceneID: sid, Time: $('noteTime').value || localStamp(), Text: text, Kind: 'note', EvType: '', Deleted: '' });
-    await commit();
-    $('noteText').value = ''; $('noteTime').value = localStamp(); renderLog();
-  });
-  document.querySelectorAll('#evTypes button').forEach(b => b.addEventListener('click', () => {
-    S.evType = b.dataset.t;
+  function setEvType(t) {
+    S.evType = t || '';
     document.querySelectorAll('#evTypes button').forEach(x => {
-      const on = x === b; x.classList.toggle('on', on);
+      const on = x.dataset.t === S.evType;
+      x.classList.toggle('on', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
       x.style.background = on ? 'var(--ev-' + x.dataset.t + ')' : ''; x.style.borderColor = on ? 'var(--ev-' + x.dataset.t + ')' : '';
     });
-  }));
-  $('addEvBtn').addEventListener('click', async () => {
-    const text = $('evText').value.trim();
-    if (!S.evType) { toast('Tick the evidence type (BIO, FP, CH, PHY or DG).'); return; }
-    if (!text) { $('evText').focus(); return; }
+    $('addNoteBtn').textContent = S.evType ? '＋ Add ' + S.evType + ' evidence' : '＋ Add note';
+  }
+  // tap a type to mark the entry as evidence; tap it again to make it a normal note
+  document.querySelectorAll('#evTypes button').forEach(b => b.addEventListener('click', () => setEvType(S.evType === b.dataset.t ? '' : b.dataset.t)));
+  $('addNoteBtn').addEventListener('click', async () => {
+    const text = $('noteText').value.trim();
+    if (!text) { $('noteText').focus(); toast(S.evType ? 'Type a short detail for the evidence.' : 'Type the note first.'); return; }
     const sid = await ensureSaved(); if (!sid) return;
-    putLog({ ID: uid('lg'), SceneID: sid, Time: localStamp(), Text: text, Kind: 'evidence', EvType: S.evType, Deleted: '' });
-    await refreshEvCounts();
+    const t = S.evType;
+    putLog({ ID: uid('lg'), SceneID: sid, Time: $('noteTime').value || localStamp(), Text: text,
+      Kind: t ? 'evidence' : 'note', EvType: t, Deleted: '' });
+    if (t) await refreshEvCounts();
     await commit();
-    $('evText').value = ''; renderLog(); toast(S.evType + ' added to the log');
+    $('noteText').value = ''; $('noteTime').value = localStamp(); setEvType(''); renderLog();
+    if (t) toast(t + ' evidence added to the log');
   });
 
   /* ---------------- lists ---------------- */
