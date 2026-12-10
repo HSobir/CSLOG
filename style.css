@@ -118,7 +118,8 @@ html, body { overflow-x: hidden; }
 .ev-types { display: flex; gap: 6px; margin-bottom: 8px; }
 .ev-types button { flex: 1; padding: 10px 0; border-radius: 10px; border: 2px solid var(--line); background: var(--panel2); color: var(--text); font-weight: 700; cursor: pointer; }
 .ev-types button.on { color: #fff; }
-#addEvBtn { width: 100%; margin-top: 6px; }
+.ev-label { margin-top: 2px; }
+.ev-types { margin-bottom: 2px; }
 .form-actions { display: flex; gap: 8px; position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); padding: 8px 0; background: var(--bg); }
 .form-actions .primary { flex: 1; }
 
