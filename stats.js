@@ -108,6 +108,7 @@
       total: scenes.length,
       evTotal: ev.length, evByType, scenesWith,
       response: summary(scenes.map(s => minutes(s.CalledAt, s.AttendedAt))),
+      responseList: scenes.map(s => minutes(s.CalledAt, s.AttendedAt)).filter(m => m != null),
       onScene: summary(scenes.map(s => minutes(s.AttendedAt, s.EndAt))),
       byOffence: countBy(scenes, s => s.Offence), byRequest: countBy(scenes, s => s.Request),
       byAtoll: countBy(scenes, s => s.Atoll), byIsland: countBy(scenes, s => s.Island),
@@ -118,6 +119,12 @@
   }
 
   /* ---------------- rendering helpers ---------------- */
+  const STALE_DAYS = Number(CFG.OPEN_REPORT_FLAG_DAYS || 14);
+  const BANDS = [['Under 15 min', 0, 15], ['15–30 min', 15, 30], ['30–60 min', 30, 60], ['1–2 h', 60, 120], ['Over 2 h', 120, Infinity]];
+  const TIME_BANDS = [['00–06', 0, 6], ['06–12', 6, 12], ['12–18', 12, 18], ['18–24', 18, 24]];
+  const REPORT_ORDER = [['Not requested', 'var(--muted)'], ['Requested', 'var(--warn)'], ['Finished', 'var(--accent)'], ['Issued', 'var(--good)'], ['Not set', 'var(--line)']];
+  const CASE_ORDER = [['Registered', 'var(--good)'], ['Unregistered', 'var(--warn)'], ['Not set', 'var(--line)']];
+
   function dur(m) {
     if (m == null) return '—';
     m = Math.round(m);
@@ -125,117 +132,256 @@
     const h = Math.floor(m / 60), r = m % 60;
     return h + ' h' + (r ? ' ' + pad(r) + ' min' : '');
   }
-  function kpi(value, lab, delta) {
+  function durShort(m) {
+    if (m == null) return '—';
+    m = Math.round(m);
+    return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + pad(m % 60) + 'm' : '');
+  }
+  const pct = (n, t) => t ? Math.round(n / t * 100) : 0;
+  function kpi(value, lab, note, cls) {
     const k = el('div', 'kpi');
-    k.appendChild(el('div', 'v', value)); k.appendChild(el('div', 'l', lab));
-    if (delta) k.appendChild(delta);
+    k.appendChild(el('div', 'l', lab)); k.appendChild(el('div', 'v', value));
+    if (note) k.appendChild(el('div', 'd ' + (cls || 'same'), note));
     return k;
   }
-  function deltaEl(now, before, word) {
-    const d = now - before;
-    const e = el('div', 'd ' + (d > 0 ? 'up' : d < 0 ? 'down' : 'same'),
-      (d > 0 ? '▲ ' + d : d < 0 ? '▼ ' + (-d) : 'same as') + ' ' + (d ? 'vs ' : '') + word + ' (' + before + ')');
-    return e;
+  function delta(now, before, word, unit, lowerIsBetter) {
+    if (before == null) return ['', 'same'];
+    const d = Math.round(now - before);
+    if (!d) return ['same as ' + word, 'same'];
+    const good = lowerIsBetter ? d < 0 : d > 0;
+    return [(d > 0 ? '▲ ' : '▼ ') + Math.abs(d) + (unit || '') + ' vs ' + word, lowerIsBetter ? (good ? 'up' : 'down') : 'neutral'];
   }
-  function card(title) { const c = el('div', 'card'); c.appendChild(el('h3', null, title)); return c; }
-  function bars(c, rows, total, colorFn, max) {
-    if (!rows.length) { c.appendChild(el('div', 'empty-note', 'No data in this period.')); return c; }
-    const top = Math.max.apply(null, rows.map(r => r[1]));
-    rows.slice(0, max || 12).forEach(([name, n]) => {
-      const row = el('div', 'hbar');
-      row.appendChild(el('div', 'name', name)).title = name;
-      const tr = el('div', 'track'), f = el('div', 'fill');
-      f.style.width = (top ? (n / top) * 100 : 0) + '%';
-      if (colorFn) f.style.background = colorFn(name);
-      tr.appendChild(f); row.appendChild(tr);
-      row.appendChild(el('div', 'num', n + (total ? ' · ' + Math.round(n / total * 100) + '%' : '')));
-      c.appendChild(row);
-    });
-    if (rows.length > (max || 12)) c.appendChild(el('div', 'empty-note', '+ ' + (rows.length - (max || 12)) + ' more'));
+  // A chart card: the title states the finding, the subtitle says what is plotted
+  function card(title, sub) {
+    const c = el('section', 'card');
+    c.appendChild(el('h3', null, title));
+    if (sub) c.appendChild(el('p', 'card-sub', sub));
     return c;
   }
-  function trendCard(t) {
-    const c = card(t.length > 62 || (t[0] && t[0].label.length === 3) ? 'Scenes per month' : 'Scenes per day');
-    const top = Math.max(1, Math.max.apply(null, t.map(x => x.n)));
-    const box = el('div', 'trend');
+  function empty(c, text) { c.appendChild(el('div', 'empty-note', text || 'No data in this period.')); return c; }
+
+  /** Horizontal bars sorted by size. hi = index to highlight (rest grey), or colorFn for fixed colours. */
+  function hbars(c, rows, total, opts) {
+    opts = opts || {};
+    const max = opts.max || 8;
+    let list = rows.slice();
+    if (list.length > max) {
+      const rest = list.slice(max - 1).reduce((a, r) => a + r[1], 0);
+      list = list.slice(0, max - 1).concat([['Other (' + (rows.length - max + 1) + ')', rest]]);
+    }
+    const top = Math.max(1, Math.max.apply(null, list.map(r => r[1])));
+    list.forEach(([name, n], i) => {
+      const row = el('div', 'hbar');
+      const nm = el('div', 'name', name); nm.title = name; row.appendChild(nm);
+      const tr = el('div', 'track'), f = el('div', 'fill');
+      f.style.width = (n / top * 100) + '%';
+      f.style.background = opts.colorFn ? opts.colorFn(name) : (opts.hi === i ? 'var(--accent)' : 'var(--bar-muted)');
+      tr.appendChild(f); row.appendChild(tr);
+      row.appendChild(el('div', 'num', n + (total ? ' · ' + pct(n, total) + '%' : '')));
+      c.appendChild(row);
+    });
+    return c;
+  }
+
+  /** One stacked bar for part-to-whole, with a legend that carries the numbers. */
+  function stack(c, parts, total) {
+    const bar = el('div', 'stack'); bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', parts.filter(p => p[1]).map(p => p[0] + ' ' + p[1]).join(', '));
+    parts.forEach(([name, n, color]) => {
+      if (!n) return;
+      const seg = el('div', 'seg'); seg.style.flex = String(n); seg.style.background = color; seg.title = name + ': ' + n;
+      bar.appendChild(seg);
+    });
+    c.appendChild(bar);
+    const lg = el('div', 'legend');
+    parts.forEach(([name, n, color]) => {
+      if (!n) return;
+      const it = el('span', 'lg-item'); const sw = el('span', 'sw'); sw.style.background = color;
+      it.appendChild(sw); it.appendChild(document.createTextNode(name + ' ' + n + ' (' + pct(n, total) + '%)'));
+      lg.appendChild(it);
+    });
+    c.appendChild(lg);
+    return c;
+  }
+
+  function trendCard(st, prevTotal) {
+    const t = st.trend, perMonth = t.length && t[0].key.length === 7;
+    const unit = perMonth ? 'month' : 'day';
+    const peak = t.reduce((a, b) => (b.n > a.n ? b : a), t[0] || { n: 0 });
+    const avgPrev = t.length ? prevTotal / t.length : 0;
+    const name = peak && peak.n ? (perMonth ? MONTH[+peak.key.slice(5, 7) - 1] : peak.key.slice(8, 10).replace(/^0/, '') + ' ' + MON[+peak.key.slice(5, 7) - 1]) : '';
+    const c = card(peak && peak.n > 1 ? 'Busiest ' + unit + ': ' + name + ' (' + peak.n + ' scenes)' : 'Scenes per ' + unit,
+      'Scenes per ' + unit + (avgPrev ? ' · dashed line = previous period average (' + (avgPrev < 0.1 ? 'under 0.1' : Math.round(avgPrev * 10) / 10) + ' a ' + unit + ')' : ''));
+    const top = Math.max(1, peak ? peak.n : 0, Math.ceil(avgPrev));
+    const box = el('div', 'trend'); box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', 'Scenes per ' + unit + ': ' + t.filter(x => x.n).map(x => x.key + ' ' + x.n).join(', '));
     t.forEach(x => {
       const col = el('div', 'col'); col.title = x.key + ': ' + x.n;
       const b = el('div', 'colbar'); b.style.height = (x.n / top * 100) + '%';
+      if (peak && x === peak && x.n) b.classList.add('peak');
       col.appendChild(b); box.appendChild(col);
     });
+    if (avgPrev) { const ln = el('div', 'refline'); ln.style.bottom = (avgPrev / top * 100) + '%'; box.appendChild(ln); }
     c.appendChild(box);
     const ax = el('div', 'trend-axis');
-    ax.appendChild(el('span', null, t.length ? t[0].label : ''));
+    ax.appendChild(el('span', null, t.length ? (perMonth ? MON[+t[0].key.slice(5, 7) - 1] : t[0].label) : ''));
     ax.appendChild(el('span', null, 'max ' + top));
-    ax.appendChild(el('span', null, t.length ? t[t.length - 1].label : ''));
+    ax.appendChild(el('span', null, t.length ? (perMonth ? MON[+t[t.length - 1].key.slice(5, 7) - 1] : t[t.length - 1].label) : ''));
     c.appendChild(ax);
     return c;
   }
-  function timeTable(st) {
-    const c = card('Times');
-    const t = el('table', 'tbl');
-    const head = el('tr'); ['', 'Average', 'Median', 'Min', 'Max', 'Scenes'].forEach(h => head.appendChild(el('th', null, h)));
-    t.appendChild(head);
-    [['Response (called → attended)', st.response], ['At scene (attended → end)', st.onScene], ['Report: scene → issued (days)', st.turnaround, true]]
-      .forEach(([name, s, isDays]) => {
-        const tr = el('tr'); tr.appendChild(el('td', null, name));
-        const f = (v) => v == null ? '—' : isDays ? (Math.round(v * 10) / 10) + ' d' : dur(v);
-        [s && s.avg, s && s.med, s && s.min, s && s.max].forEach(v => tr.appendChild(el('td', 'n', f(v))));
-        tr.appendChild(el('td', 'n', s ? String(s.n) : '0'));
-        t.appendChild(tr);
+
+  function topTitle(rows, total, noun, fallback) {
+    if (!rows.length || rows[0][0] === 'Not set') return fallback;
+    if (rows.length === 1) return 'All ' + total + ' scenes: ' + rows[0][0];
+    if (rows[1] && rows[1][1] === rows[0][1]) return rows[0][0] + ' and ' + rows[1][0] + ' are level (' + rows[0][1] + ' each)';
+    return rows[0][0] + ' is ' + pct(rows[0][1], total) + '% of ' + noun;
+  }
+
+  function responseCard(st) {
+    const list = st.responseList;
+    if (!list.length) return empty(card('Response time', 'Called → attended'), 'Add called and attended times to see response times.');
+    const within = list.filter(m => m <= 30).length;
+    const c = card(pct(within, list.length) + '% of scenes reached within 30 min',
+      'Called → attended · median ' + dur(st.response.med) + ' · ' + list.length + ' scenes with both times');
+    const counts = BANDS.map(([, a, b]) => list.filter(m => m >= a && m < b).length);
+    const hi = counts.indexOf(Math.max.apply(null, counts));
+    return hbars(c, BANDS.map((b, i) => [b[0], counts[i]]), list.length, { hi, max: 9 });
+  }
+
+  function heatCard(scenes) {
+    const order = DAY.map((_, i) => (i + WEEK_START) % 7);
+    const grid = TIME_BANDS.map(() => order.map(() => 0));
+    let n = 0;
+    scenes.forEach(s => {
+      const m = String(s.Date).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2})/);
+      if (!m) return;
+      const wd = new Date(+m[1], +m[2] - 1, +m[3]).getDay(), h = +m[4];
+      const row = TIME_BANDS.findIndex(([, a, b]) => h >= a && h < b);
+      grid[row][order.indexOf(wd)]++; n++;
+    });
+    if (!n) return empty(card('When calls come in', 'Weekday × time of day'));
+    let best = [0, 0, -1];
+    grid.forEach((r, i) => r.forEach((v, j) => { if (v > best[2]) best = [i, j, v]; }));
+    const c = card('Most calls: ' + DAY[order[best[1]]] + ' ' + TIME_BANDS[best[0]][0] + ' (' + best[2] + ')',
+      'Scenes by weekday and call time · darker = more · number in each square');
+    const max = Math.max(1, best[2]);
+    const g = el('div', 'heat'); g.setAttribute('role', 'table'); g.setAttribute('aria-label', 'Scenes by weekday and time of day');
+    g.appendChild(el('span'));
+    order.forEach(d => g.appendChild(el('span', 'hd', DAY[d].slice(0, 2))));
+    grid.forEach((r, i) => {
+      g.appendChild(el('span', 'hl', TIME_BANDS[i][0]));
+      r.forEach((v, j) => {
+        const cell = el('span', 'hc' + (v / max > 0.55 ? ' dark' : ''), v ? String(v) : '');
+        cell.style.setProperty('--a', v ? (0.18 + 0.82 * v / max).toFixed(2) : '0');
+        cell.title = DAY[order[j]] + ' ' + TIME_BANDS[i][0] + ': ' + v;
+        g.appendChild(cell);
       });
-    c.appendChild(t);
+    });
+    c.appendChild(g);
     return c;
   }
-  function openReports(st, clickable) {
-    const c = card('Open reports (' + st.open.length + ')');
-    if (!st.open.length) { c.appendChild(el('div', 'empty-note', 'None — all requested reports in this period are issued.')); return c; }
+
+  function reportCard(st, clickable) {
+    const counts = {}; st.byReport.forEach(([k, v]) => { counts[k] = v; });
+    const open = st.open.length, stale = st.open.filter(o => o.age > STALE_DAYS).length;
+    const title = open ? open + (open === 1 ? ' report still open' : ' reports still open') + (stale ? ' · ' + stale + ' over ' + STALE_DAYS + ' days' : '')
+      : (counts.Issued ? 'All requested reports are issued' : 'Report status');
+    const c = card(title, 'Report status of scenes in this period' + (st.turnaround ? ' · scene → issued: median ' + (Math.round(st.turnaround.med * 10) / 10) + ' days' : ''));
+    stack(c, REPORT_ORDER.map(([k, col]) => [k, counts[k] || 0, col]), st.total);
+    if (open) {
+      const t = el('table', 'tbl open-tbl');
+      st.open.slice(0, 50).forEach(({ s, age }) => {
+        const tr = el('tr');
+        tr.appendChild(el('td', null, S.helpers.fmtDT(s.Date).replace(/ \d\d:\d\d$/, '')));
+        tr.appendChild(el('td', null, (s.Offence || '') + ' · ' + (s.Island || '')));
+        tr.appendChild(el('td', null, s.ReportStatus));
+        const a = el('td', 'n' + (age > STALE_DAYS ? ' stale' : ''), (age > STALE_DAYS ? '⚠ ' : '') + age + ' d');
+        tr.appendChild(a);
+        if (clickable) { tr.style.cursor = 'pointer'; tr.addEventListener('click', () => S.openScene(s.ID)); }
+        t.appendChild(tr);
+      });
+      c.appendChild(t);
+    }
+    return c;
+  }
+
+  function timesCard(st) {
+    const c = card('Time details', 'Average, median and range · m = minutes, h = hours, d = days');
     const t = el('table', 'tbl');
-    st.open.slice(0, 50).forEach(({ s, age }) => {
-      const tr = el('tr');
-      tr.appendChild(el('td', null, S.helpers.fmtDT(s.Date).replace(/ \d\d:\d\d$/, '')));
-      tr.appendChild(el('td', null, (s.Offence || '') + ' · ' + (s.Island || '')));
-      tr.appendChild(el('td', null, s.ReportStatus));
-      tr.appendChild(el('td', 'n', age + ' d'));
-      if (clickable) { tr.style.cursor = 'pointer'; tr.addEventListener('click', () => S.openScene(s.ID)); }
+    const head = el('tr'); ['', 'Avg', 'Median', 'Min', 'Max', 'n'].forEach(h => head.appendChild(el('th', null, h)));
+    t.appendChild(head);
+    [['Response', st.response], ['At scene', st.onScene], ['Report (days)', st.turnaround, true]].forEach(([name, s, isDays]) => {
+      const tr = el('tr'); tr.appendChild(el('td', null, name));
+      const f = (v) => v == null ? '—' : isDays ? (Math.round(v * 10) / 10) + 'd' : durShort(v);
+      [s && s.avg, s && s.med, s && s.min, s && s.max].forEach(v => tr.appendChild(el('td', 'n', f(v))));
+      tr.appendChild(el('td', 'n', s ? String(s.n) : '0'));
       t.appendChild(tr);
     });
     c.appendChild(t);
     return c;
   }
+
+  function callersCard(st) {
+    const rows = st.byCaller.slice(0, 8);
+    const c = card(rows.length ? 'Top caller: ' + rows[0][0] + ' (' + rows[0][1] + ')' : 'Callers', 'Scenes by caller (name · SVS)');
+    if (!rows.length) return empty(c, 'No caller details in this period.');
+    const t = el('table', 'tbl');
+    rows.forEach(([k, v]) => { const tr = el('tr'); tr.appendChild(el('td', null, k)); tr.appendChild(el('td', 'n', String(v))); t.appendChild(tr); });
+    c.appendChild(t);
+    return c;
+  }
+
   const evColor = (name) => 'var(--ev-' + name + ')';
 
   function buildStats(container, forReport) {
     const cur = current();
     const scenes = inRange(cur.r);
     const st = compute(scenes, cur.r);
-    const before = inRange(cur.prev).length;
+    const prevScenes = inRange(cur.prev);
+    const pst = compute(prevScenes, cur.prev);
     container.textContent = '';
-    const k = el('div', 'kpis');
     const word = { day: 'yesterday', week: 'last week', month: 'last month', year: 'last year', custom: 'previous period' }[P.p];
-    k.appendChild(kpi(String(st.total), 'Scenes', deltaEl(st.total, before, word)));
-    k.appendChild(kpi(String(st.evTotal), 'Evidence items'));
-    k.appendChild(kpi(st.response ? dur(st.response.avg) : '—', 'Avg response'));
-    k.appendChild(kpi(st.onScene ? dur(st.onScene.avg) : '—', 'Avg time at scene'));
+
+    const k = el('div', 'kpis');
+    let d = delta(st.total, pst.total, word);
+    k.appendChild(kpi(String(st.total), 'Scenes', d[0], d[1]));
+    d = delta(st.evTotal, pst.evTotal, word);
+    k.appendChild(kpi(String(st.evTotal), 'Evidence items', d[0], d[1]));
+    d = st.response && pst.response ? delta(st.response.med, pst.response.med, word, ' min', true) : ['', 'same'];
+    k.appendChild(kpi(st.response ? dur(st.response.med) : '—', 'Median response', st.response ? d[0] : 'no times yet', d[1]));
+    const stale = st.open.filter(o => o.age > STALE_DAYS).length;
+    k.appendChild(kpi(String(st.open.length), 'Open reports', stale ? stale + ' over ' + STALE_DAYS + ' days' : (st.open.length ? 'none overdue' : ''), stale ? 'down' : 'same'));
     container.appendChild(k);
+
     if (!st.total) {
-      const c = card('No scenes in this period'); c.appendChild(el('div', 'empty-note', 'Pick another period, or tap ＋ New to log a scene.'));
-      container.appendChild(c); return { cur, scenes, st };
+      container.appendChild(empty(card('No scenes in this period'), 'Pick another period, or tap ＋ New to log a scene.'));
+      return { cur, scenes, st };
     }
-    container.appendChild(trendCard(st.trend));
-    container.appendChild(bars(card('By offence type'), st.byOffence, st.total));
-    container.appendChild(bars(card('By request'), st.byRequest, st.total));
-    const evRows = EV.map(t => [t, st.evByType[t]]);
-    const ec = bars(card('Evidence items by type'), evRows.some(r => r[1]) ? evRows : [], 0, evColor);
-    if (st.evTotal) ec.appendChild(el('div', 'empty-note', 'Scenes with: ' + EV.map(t => t + ' ' + st.scenesWith[t].size).join(' · ')));
+    container.appendChild(trendCard(st, pst.total));
+    container.appendChild(hbars(card(topTitle(st.byOffence, st.total, 'scenes', 'Offence types'), 'By offence type'), st.byOffence, st.total, { hi: 0 }));
+    container.appendChild(hbars(card(topTitle(st.byRequest, st.total, 'requests', 'Requests'), 'By request'), st.byRequest, st.total, { hi: 0 }));
+    container.appendChild(hbars(card(topTitle(st.byIsland, st.total, 'scenes', 'Islands'), 'By island'), st.byIsland, st.total, { hi: 0 }));
+    if (st.byAtoll.length > 1) container.appendChild(hbars(card(topTitle(st.byAtoll, st.total, 'scenes', 'Atolls'), 'By atoll'), st.byAtoll, st.total, { hi: 0 }));
+
+    const evRows = EV.map(t => [t, st.evByType[t]]).sort((a, b) => b[1] - a[1]);
+    const ec = card(st.evTotal ? evRows[0][0] + ' is the most collected evidence (' + evRows[0][1] + ' of ' + st.evTotal + ')' : 'Evidence', 'Items by type');
+    if (st.evTotal) {
+      hbars(ec, evRows, st.evTotal, { colorFn: evColor, max: 9 });
+      ec.appendChild(el('p', 'card-sub', 'Scenes with: ' + EV.map(t => t + ' ' + st.scenesWith[t].size).join(' · ')));
+    } else empty(ec, 'No evidence logged in this period.');
     container.appendChild(ec);
-    container.appendChild(bars(card('By island'), st.byIsland, st.total));
-    if (st.byAtoll.length > 1) container.appendChild(bars(card('By atoll'), st.byAtoll, st.total));
-    container.appendChild(bars(card('Case status'), st.byCase, st.total, n => n === 'Registered' ? 'var(--good)' : n === 'Unregistered' ? 'var(--warn)' : 'var(--muted)'));
-    container.appendChild(bars(card('Report status'), st.byReport, st.total));
-    container.appendChild(timeTable(st));
-    container.appendChild(openReports(st, !forReport));
-    container.appendChild(bars(card('Callers'), st.byCaller, st.total, null, 8));
+
+    container.appendChild(reportCard(st, !forReport));
+    container.appendChild(responseCard(st));
+    container.appendChild(heatCard(scenes));
+
+    const caseCounts = {}; st.byCase.forEach(([k2, v]) => { caseCounts[k2] = v; });
+    const cc = card(pct(caseCounts.Registered || 0, st.total) + '% of scenes registered', 'Case status');
+    container.appendChild(stack(cc, CASE_ORDER.map(([k2, col]) => [k2, caseCounts[k2] || 0, col]), st.total));
+
+    container.appendChild(timesCard(st));
+    container.appendChild(callersCard(st));
     return { cur, scenes, st };
   }
 
